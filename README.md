@@ -46,7 +46,7 @@ Settings are read from `.env` (see `app/core/config.py`). Key variables:
 | `SECRET_KEY`                                    | placeholder                               | JWT signing secret, change before real use        |
 | `ACCESS_TOKEN_EXPIRE_MINUTES`                   | 30                                        | token lifetime                                    |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | admin@library.com / admin123 / Admin User | superuser created on first startup                |
-| `HASH_ALGORITHM`                                | `sha256_crypt`                            | passlib password scheme                           |
+| `HASH_ALGORITHM`                                | `argon2`                                  | passlib password scheme (Argon2id)                |
 | `JWT_ALGORITHM`                                 | `HS256`                                   | JWT signing algorithm                             |
 | `TEST_MODE`                                     | False                                     | bypasses audit middleware and superuser bootstrap |
 

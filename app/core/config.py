@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     database_url: str = ""
     db_echo: bool = True
 
-    hash_algorithm: str = ""
+    hash_algorithm: str = "argon2"
     jwt_algorithm: str = ""
     secret_key: str = ""
     access_token_expire_minutes: int = 15

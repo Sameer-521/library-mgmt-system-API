@@ -29,41 +29,35 @@ async def _bg_audit(entry: dict):
 
 
 def actor_email(actor, claims):
-    try:
-        if isinstance(actor, User):
-            return getattr(actor, "email", "unavailable")
-        if isinstance(actor, dict):
-            return actor.get("email", "unavailable")
-        if isinstance(claims, dict):
-            return claims.get("email", "unavailable")
-    except Exception as e:
-        logger.error(f"Error getting actor email: {e}")
+    if isinstance(actor, User):
+        return getattr(actor, "email", "unavailable")
+    if isinstance(actor, dict):
+        return actor.get("email", "unavailable")
+    if isinstance(claims, dict):
+        return claims.get("email", "unavailable")
+
     return "unavailable"
 
 
 def actor_is_staff(actor, claims):
-    try:
-        if isinstance(actor, User):
-            return getattr(actor, "is_staff", "unavailable")
-        if isinstance(actor, dict):
-            return actor.get("is_staff", "unavailable")
-        if isinstance(claims, dict):
-            return claims.get("is_staff", "unavailable")
-    except Exception as e:
-        logger.error(f"Error getting actor is_staff: {e}")
+    if isinstance(actor, User):
+        return getattr(actor, "is_staff", "unavailable")
+    if isinstance(actor, dict):
+        return actor.get("is_staff", "unavailable")
+    if isinstance(claims, dict):
+        return claims.get("is_staff", "unavailable")
+
     return "unavailable"
 
 
 def actor_id(actor, claims):
-    try:
-        if isinstance(actor, User):
-            return str(getattr(actor, "user_uid", "unknown"))
-        if isinstance(claims, dict) and claims.get("user_uid"):
-            return str(claims["user_uid"])
-        if isinstance(actor, dict) and actor.get("user_uid"):
-            return str(actor["user_uid"])
-    except Exception as e:
-        logger.error(f"Error getting actor id: {e}")
+    if isinstance(actor, User):
+        return str(getattr(actor, "user_uid", "unknown"))
+    if isinstance(claims, dict) and claims.get("user_uid"):
+        return str(claims["user_uid"])
+    if isinstance(actor, dict) and actor.get("user_uid"):
+        return str(actor["user_uid"])
+
     return "unauthenticated"
 
 
@@ -102,7 +96,7 @@ async def extract_form_data(request: Request) -> dict[str, Any]:
 
     request._receive = _receive
 
-    content_type = (request.headers.get("content-type") or "").lower()
+    content_type = request.headers.get("content-type", "").lower()
 
     # application/x-www-form-urlencoded
     if "application/x-www-form-urlencoded" in content_type:
@@ -220,7 +214,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
         event_type = detect_event_from_request(request)
 
         form_data = await extract_form_data(request)
-        if "password" in form_data.keys():
+        if "password" in form_data:
             del form_data["password"]
 
         auth_header = request.headers.get("Authorization")
@@ -261,6 +255,8 @@ class AuditMiddleware(BaseHTTPMiddleware):
         tasks.add_task(_bg_audit, audit_entry)
         return response
 
+    # NOTE:
+    # wrote this as a note for me to remember in the future
     # avoid calling get_session() in middleware
     # instead use a function that safely opens / closes, a db session and does the functionality
     # add that function to the background tasks instead
