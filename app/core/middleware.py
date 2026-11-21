@@ -134,6 +134,7 @@ async def extract_form_data(request: Request) -> dict[str, Any]:
 _EVENT_RULES: tuple[tuple[str, str, bool, Event], ...] = (
     # (method, path, is_prefix, event)
     ("GET", "/", False, Event.ROOT),
+    ("GET", "/health", False, Event.ROOT),
     ("POST", "/auth/login", False, Event.LOGIN_USER),
     # books - static paths before dynamic/prefix rules
     ("POST", "/books/loan-return", False, Event.RETURN_BOOK),
@@ -234,8 +235,13 @@ class AuditMiddleware(BaseHTTPMiddleware):
             await _bg_audit(audit_entry)
             raise
 
+        # stop spamming! for now. Ill add rate limiting later
+        if event_type == Event.HEALTH:
+            return response
+
         if event_type == Event.UNIDENTIFIED_EVENT:
             logger.warning("Unidentified event detected")
+            return response
 
         actor = getattr(request.state, "actor", None)
         audit_entry = _build_audit_entry(

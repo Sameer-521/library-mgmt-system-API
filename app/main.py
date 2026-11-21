@@ -80,3 +80,8 @@ app.openapi = custom_openapi
 @app.get("/")
 async def root():
     return {"message": "This is the root page"}
+
+
+@app.get("/health", tags=["public"])
+async def health():
+    return {"status": "ok"}

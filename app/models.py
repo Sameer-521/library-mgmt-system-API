@@ -43,6 +43,7 @@ class Event(enum.Enum):
     FETCH_USER_LOANS = "fetch_user_loans"
     FETCH_ACTIVE_LOANS = "fetch_active_loans"
     CREATE_STAFF_USER = "create_staff_user"
+    HEALTH = "health"
     ROOT = "root"
     UNIDENTIFIED_EVENT = "unidentified_event"  # safety net
     REJECTED_EVENT = "rejected_event"
