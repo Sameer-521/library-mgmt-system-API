@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, PositiveInt
 
@@ -29,7 +29,7 @@ class BookResponse(BookBase):
     available_copies: int
     created_at: datetime
     updated_at: datetime | None = None
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
 
 
 class BookCopyForm(BaseModel):
@@ -57,7 +57,7 @@ class LoanResponse(LoanBase):
     checked_out_at: datetime
     due_at: datetime
 
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
 
 
 class ActiveLoanItem(LoanResponse):
@@ -88,14 +88,14 @@ class BkCopyResponse(BaseModel):
     book_isbn: str
     copy_barcode: str
     status: str
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
 
 
 class BkCopyLoanResponse(BaseModel):
     loan: LoanResponse
     book_copy: BkCopyResponse
     was_scheduled: bool | None = False
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
 
 
 class BkCopyItem(BkCopyResponse):
@@ -111,14 +111,14 @@ class BkCopyScheduleInfo(BaseModel):
     book_isbn: str
     book_title: str
     book_author: str
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
 
 
 class FullScheduleInfo(BaseModel):
     message: str
     note: str
     schedule_info: BkCopyScheduleInfo
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
 
 
 class BkCopyUpdate(BaseModel):
@@ -134,4 +134,4 @@ class BkCopyUpdateResponse(BaseModel):
     message: str
     not_found_barcodes: list[str]
     num_not_found: int
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)

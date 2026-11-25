@@ -7,7 +7,7 @@ from app.models import Book
 
 logger = logging.getLogger(__name__)
 
-SEED_BOOKS: list[dict] = [
+SEED_BOOKS: list[dict[str, object]] = [
     {
         "title": "The Pragmatic Programmer",
         "author": "Andrew Hunt & David Thomas",

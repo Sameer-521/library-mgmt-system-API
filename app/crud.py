@@ -1,5 +1,9 @@
-from fastapi_pagination.ext.sqlalchemy import apaginate
+from collections.abc import Mapping, Sequence
+
+from fastapi_pagination import Page
+from fastapi_pagination.ext.sqlalchemy import apaginate  # pyright: ignore[reportUnknownVariableType]
 from sqlalchemy import desc, select
+from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -73,7 +77,7 @@ async def get_active_schedule(db: AsyncSession, isbn: str, user_uid: str):
 async def update_bk_schedule(
     db: AsyncSession,
     bk_copy_schedule: BkCopySchedule,
-    update_data: dict,
+    update_data: Mapping[str, object],
 ):
     for key, value in update_data.items():
         setattr(bk_copy_schedule, key, value)
@@ -101,7 +105,7 @@ async def add_book_copies(db: AsyncSession, copies: list[BookCopy]):
 async def update_book(
     db: AsyncSession,
     book: Book,
-    update_data: dict,
+    update_data: Mapping[str, object],
 ):
     for key, value in update_data.items():
         setattr(book, key, value)
@@ -128,7 +132,9 @@ async def get_book_copy_by_barcode(db: AsyncSession, copy_barcode_: str):
     return result.scalar_one_or_none()
 
 
-async def update_bk_copy(db: AsyncSession, book_copy: BookCopy, update_data: dict):
+async def update_bk_copy(
+    db: AsyncSession, book_copy: BookCopy, update_data: Mapping[str, object]
+):
     for key, value in update_data.items():
         setattr(book_copy, key, value)
     await db.flush()
@@ -136,7 +142,7 @@ async def update_bk_copy(db: AsyncSession, book_copy: BookCopy, update_data: dic
     return book_copy
 
 
-async def update_loan(db: AsyncSession, loan: Loan, update_data: dict):
+async def update_loan(db: AsyncSession, loan: Loan, update_data: Mapping[str, object]):
     for key, value in update_data.items():
         setattr(loan, key, value)
     await db.flush()
@@ -164,17 +170,19 @@ async def create_loan(db: AsyncSession, loan: Loan):
     return loan
 
 
-async def get_all_non_staff_users(db: AsyncSession, role: str | None = None):
+async def get_all_non_staff_users(
+    db: AsyncSession, role: str | None = None
+) -> Page[User]:
     if role == "staff":
         stmt = select(User).where(User.is_staff, ~User.is_superuser).order_by(User.id)
     else:
         stmt = select(User).where(~User.is_staff, ~User.is_superuser).order_by(User.id)
-    return await apaginate(db, stmt)
+    return await apaginate(db, stmt)  # pyright: ignore[reportAny]
 
 
-async def get_all_books(db: AsyncSession):
+async def get_all_books(db: AsyncSession) -> Page[Book]:
     stmt = select(Book).order_by(Book.id)
-    return await apaginate(db, stmt)
+    return await apaginate(db, stmt)  # pyright: ignore[reportAny]
 
 
 async def get_all_active_books(
@@ -182,7 +190,7 @@ async def get_all_active_books(
     title: str | None = None,
     author: str | None = None,
     isbn: str | None = None,
-):
+) -> Page[Book]:
     stmt = select(Book).where(Book.is_active)
     if title:
         stmt = stmt.where(Book.title.ilike(f"%{title}%"))
@@ -191,10 +199,12 @@ async def get_all_active_books(
     if isbn:
         stmt = stmt.where(Book.isbn == isbn)
     stmt = stmt.order_by(Book.id)
-    return await apaginate(db, stmt)
+    return await apaginate(db, stmt)  # pyright: ignore[reportAny]
 
 
-async def get_user_schedules(db: AsyncSession, user_uid: str):
+async def get_user_schedules(
+    db: AsyncSession, user_uid: str
+) -> Sequence[Row[tuple[BkCopySchedule, Book]]]:
     stmt = (
         select(BkCopySchedule, Book)
         .join(BookCopy, BkCopySchedule.bk_copy_barcode == BookCopy.copy_barcode)
@@ -206,7 +216,7 @@ async def get_user_schedules(db: AsyncSession, user_uid: str):
     return result.all()
 
 
-async def get_all_active_loans(db: AsyncSession):
+async def get_all_active_loans(db: AsyncSession) -> Page[dict[str, object]]:
     stmt = (
         select(Loan, User, Book)
         .join(User, Loan.user_uid == User.user_uid)
@@ -216,7 +226,9 @@ async def get_all_active_loans(db: AsyncSession):
         .order_by(Loan.id)
     )
 
-    async def transform(rows):
+    async def transform(
+        rows: Sequence[tuple[Loan, User, Book]],
+    ) -> list[dict[str, object]]:
         return [
             {
                 "loan_id": loan.loan_id,
@@ -234,10 +246,10 @@ async def get_all_active_loans(db: AsyncSession):
             for loan, user, book in rows
         ]
 
-    return await apaginate(db, stmt, transformer=transform)
+    return await apaginate(db, stmt, transformer=transform)  # pyright: ignore[reportAny]
 
 
-async def get_user_loans(db: AsyncSession, user_uid: str):
+async def get_user_loans(db: AsyncSession, user_uid: str) -> Page[dict[str, object]]:
     stmt = (
         select(Loan, Book)
         .join(BookCopy, Loan.bk_copy_barcode == BookCopy.copy_barcode)
@@ -246,7 +258,9 @@ async def get_user_loans(db: AsyncSession, user_uid: str):
         .order_by(desc(Loan.checked_out_at), desc(Loan.id))
     )
 
-    async def transform(rows):
+    async def transform(
+        rows: Sequence[tuple[Loan, Book]],
+    ) -> list[dict[str, object]]:
         return [
             {
                 "loan_id": loan.loan_id,
@@ -267,7 +281,7 @@ async def get_user_loans(db: AsyncSession, user_uid: str):
             for loan, book in rows
         ]
 
-    return await apaginate(db, stmt, transformer=transform)
+    return await apaginate(db, stmt, transformer=transform)  # pyright: ignore[reportAny]
 
 
 async def get_loan_by_loan_id(db: AsyncSession, _loan_id: str):
@@ -284,7 +298,7 @@ async def create_default_superuser(db: AsyncSession, admin_user: User):
 async def update_user(
     db: AsyncSession,
     user: User,
-    update_data: dict,
+    update_data: Mapping[str, object],
 ):
     for key, value in update_data.items():
         setattr(user, key, value)
@@ -341,7 +355,7 @@ async def get_bk_copies(
     db: AsyncSession,
     status: BkCopyStatus | None = None,
     isbn: str | None = None,
-):
+) -> Page[dict[str, object]]:
     stmt = (
         select(BookCopy, Book)
         .join(Book, BookCopy.book_isbn == Book.isbn)
@@ -352,7 +366,9 @@ async def get_bk_copies(
     if isbn:
         stmt = stmt.where(BookCopy.book_isbn == isbn)
 
-    async def transform(rows):
+    async def transform(
+        rows: Sequence[tuple[BookCopy, Book]],
+    ) -> list[dict[str, object]]:
         return [
             {
                 "copy_barcode": book_copy.copy_barcode,
@@ -363,17 +379,21 @@ async def get_bk_copies(
             for book_copy, book in rows
         ]
 
-    return await apaginate(db, stmt, transformer=transform)
+    return await apaginate(db, stmt, transformer=transform)  # pyright: ignore[reportAny]
 
 
-async def get_bk_copies_by_barcode(db: AsyncSession, barcodes: set[str]):
+async def get_bk_copies_by_barcode(
+    db: AsyncSession, barcodes: set[str]
+) -> Sequence[BookCopy]:
     stmt = select(BookCopy).where(BookCopy.copy_barcode.in_(barcodes))
     result = await db.execute(stmt)
     return result.scalars().all()
 
 
 async def update_bk_copies_status(
-    db: AsyncSession, bk_copies: list[BookCopy], update_data: list[dict]
+    db: AsyncSession,
+    bk_copies: list[BookCopy],
+    update_data: Sequence[Mapping[str, object]],
 ):
     for i, data in enumerate(update_data):
         for key, value in data.items():
@@ -382,5 +402,5 @@ async def update_bk_copies_status(
 
 
 async def save_profile_pic(db: AsyncSession, user: User, filename: str):
-    setattr(user, "profile_pic", filename)
+    user.profile_pic = filename
     await db.flush()

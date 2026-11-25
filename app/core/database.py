@@ -1,7 +1,15 @@
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import settings
+
+__all__ = [
+    "AsyncSession",
+    "AsyncSessionLocal",
+    "Base",
+    "engine",
+    "get_session",
+]
 
 engine = create_async_engine(settings.database_url, echo=settings.db_echo, future=True)
 
@@ -19,4 +27,5 @@ async def get_session():
         yield session
 
 
-Base = declarative_base()
+class Base(DeclarativeBase):
+    pass

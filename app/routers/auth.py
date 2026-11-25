@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Form, Request
 
 from app import services
 from app.core.database import AsyncSession, get_session
+from app.core.payloads import UserCredentials
 from app.schemas.token import TokenResponse
 from app.schemas.user import UserLogin
 
@@ -16,8 +17,7 @@ async def login_for_access_token(
     form_data: Annotated[UserLogin, Form()],
     db: AsyncSession = Depends(get_session),
 ):
-    data = form_data.model_dump()
-    request.state.actor = {"email": data["email"]}  # safety net
+    credentials = UserCredentials(email=form_data.email, password=form_data.password)
+    request.state.actor = {"email": credentials["email"]}  # safety net
 
-    token = await services.login_user_service(request, db, data)
-    return token
+    return await services.login_user_service(request, db, credentials)

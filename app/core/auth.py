@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import TypedDict
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import crud
 from app.core.config import settings
 from app.core.database import get_session
+from app.core.payloads import UserCredentials
 from app.models import User
 from app.utils import generate_admin_id
 
@@ -19,6 +21,15 @@ JWT_ALGORITHM = settings.jwt_algorithm
 SECRET_KEY = settings.secret_key
 
 pwd_context = CryptContext(schemes=[HASH_ALGORITHM], deprecated="auto")
+
+
+class TokenPayload(TypedDict, total=False):
+    sub: str
+    exp: int
+    role: str
+    user_uid: str
+    is_staff: bool
+
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
@@ -33,15 +44,15 @@ token_expire_exception = HTTPException(
 )
 
 
-def hash_password(password: str):
+def hash_password(password: str) -> str:
     return pwd_context.hash(password)
 
 
-def verify_password(plain_password: str, hashed_password: str):
+def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
 
-def create_access_token(user: User, expires_delta: timedelta | None = None):
+def create_access_token(user: User, expires_delta: timedelta | None = None) -> str:
     if expires_delta:
         expire = datetime.now(UTC) + expires_delta
     else:
@@ -52,7 +63,7 @@ def create_access_token(user: User, expires_delta: timedelta | None = None):
         role = "staff"
     else:
         role = "user"
-    to_encode = {
+    to_encode: dict[str, object] = {
         "sub": user.email,
         "exp": expire,
         "role": role,
@@ -63,30 +74,32 @@ def create_access_token(user: User, expires_delta: timedelta | None = None):
     return encoded_jwt
 
 
-def decode_token(token: str, verify_exp: bool = True):
-    payload = jwt.decode(
+def decode_token(token: str, verify_exp: bool = True) -> TokenPayload:
+    return jwt.decode(  # pyright: ignore[reportReturnType]
         token,
         SECRET_KEY,
         algorithms=[JWT_ALGORITHM],
         options={"verify_exp": verify_exp},
     )
-    return payload
 
 
 async def authenticate_user(
     request: Request,
-    credentials: dict,
+    credentials: UserCredentials,
     db: AsyncSession = Depends(get_session),
-):
-    user = await crud.get_user_by_email(db, credentials["email"])
+) -> User:
+    email = credentials["email"]
+    password = credentials["password"]
+    user = await crud.get_user_by_email(db, email)
     request.state.actor = user
-    if not user or not verify_password(credentials["password"], user.password):
+    if not user or not verify_password(password, user.password):
         raise credentials_exception
     return user
 
 
 async def get_current_user(
-    token: str = Depends(oauth2_scheme), db: AsyncSession = Depends(get_session)
+    token: str = Depends(oauth2_scheme),
+    db: AsyncSession = Depends(get_session),
 ) -> User:
     try:
         payload = decode_token(token)
@@ -95,7 +108,7 @@ async def get_current_user(
     except JWTError:
         raise credentials_exception
 
-    email = payload.get("sub")
+    email: str = payload.get("sub", "")
     if not email:
         raise credentials_exception
     user = await crud.get_user_by_email(db, email)
@@ -130,10 +143,10 @@ async def get_current_admin_user(
 
 async def create_superuser(
     db: AsyncSession,
-    email=settings.admin_email,
-    password=settings.admin_password,
-    full_name=settings.admin_name,
-):
+    email: str = settings.admin_email,
+    password: str = settings.admin_password,
+    full_name: str = settings.admin_name,
+) -> None:
     try:
         superuser = await crud.get_default_superuser(db, email)
         if not superuser:

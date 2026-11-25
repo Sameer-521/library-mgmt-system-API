@@ -65,7 +65,7 @@ class ScheduleStatus(enum.Enum):
 
 
 class Book(Base):
-    __tablename__ = "books"
+    __tablename__: str = "books"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
@@ -84,7 +84,7 @@ class Book(Base):
         DateTime(timezone=True), nullable=True, onupdate=func.now()
     )
 
-    copies = relationship("BookCopy", lazy="selectin")
+    copies: Mapped[list["BookCopy"]] = relationship("BookCopy", lazy="selectin")
 
     @property
     def available_copies(self) -> int:
@@ -92,7 +92,7 @@ class Book(Base):
 
 
 class User(Base):
-    __tablename__ = "users"
+    __tablename__: str = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_uid: Mapped[str] = mapped_column(
@@ -116,7 +116,7 @@ class User(Base):
         DateTime(timezone=True), nullable=True, onupdate=func.now()
     )
 
-    loans = relationship("Loan", back_populates="user")
+    loans: Mapped[list["Loan"]] = relationship("Loan", back_populates="user")
 
     @property
     def profile_picture_url(self) -> str | None:
@@ -126,7 +126,7 @@ class User(Base):
 
 
 class Loan(Base):
-    __tablename__ = "loans"
+    __tablename__: str = "loans"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     loan_id: Mapped[str] = mapped_column(
@@ -150,11 +150,11 @@ class Loan(Base):
         DateTime(timezone=True), nullable=True, onupdate=func.now()
     )
 
-    user = relationship("User", back_populates="loans")
+    user: Mapped[list["User"]] = relationship("User", back_populates="loans")
 
 
 class BookCopy(Base):
-    __tablename__ = "book_copies"
+    __tablename__: str = "book_copies"
 
     copy_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     book_isbn: Mapped[str] = mapped_column(
@@ -166,11 +166,13 @@ class BookCopy(Base):
         Enum(BkCopyStatus), default=BkCopyStatus.AVAILABLE
     )
 
-    schedule = relationship("BkCopySchedule", back_populates="bk_copy")
+    schedule: Mapped[list["BkCopySchedule"]] = relationship(
+        "BkCopySchedule", back_populates="bk_copy"
+    )
 
 
 class BkCopySchedule(Base):
-    __tablename__ = "bk_copy_schedules"
+    __tablename__: str = "bk_copy_schedules"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_uid: Mapped[str] = mapped_column(
@@ -189,11 +191,13 @@ class BkCopySchedule(Base):
         DateTime(timezone=True), server_default=func.now()
     )
 
-    bk_copy = relationship("BookCopy", back_populates="schedule")
+    bk_copy: Mapped[list["BookCopy"]] = relationship(
+        "BookCopy", back_populates="schedule"
+    )
 
 
 class Audit(Base):
-    __tablename__ = "audit"
+    __tablename__: str = "audit"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     actor_id: Mapped[str] = mapped_column(String(50), nullable=False)

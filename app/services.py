@@ -1,14 +1,17 @@
 import logging
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fastapi import HTTPException, Request, UploadFile, status
+from fastapi_pagination import Page
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import crud
 from app.core.auth import authenticate_user, create_access_token, hash_password
 from app.core.config import settings
+from app.core.payloads import BkCopyUpdateData, UserCreateData, UserCredentials
 from app.models import (
     Audit,
     BkCopySchedule,
@@ -81,10 +84,9 @@ book_copy_integrity_exception = HTTPException(
 
 
 async def create_new_book_service(
-    request: Request,
     db: AsyncSession,
-    book_data: dict,
-):
+    book_data: Mapping[str, object],
+) -> None:
     try:
         book = Book(**book_data)
         await crud.create_new_book(db, book)
@@ -102,7 +104,7 @@ async def create_new_book_service(
         await db.commit()
 
 
-async def get_book_by_isbn_service(request: Request, db: AsyncSession, isbn: str):
+async def get_book_by_isbn_service(db: AsyncSession, isbn: str) -> Book:
     try:
         book = await crud.get_book_by_isbn(db, isbn)
         if not book or not book.is_active:
@@ -121,7 +123,7 @@ async def get_book_by_isbn_service(request: Request, db: AsyncSession, isbn: str
 
 async def soft_delete_book_by_isbn_service(
     request: Request, db: AsyncSession, isbn: str
-):
+) -> Book:
     try:
         book = await crud.get_book_by_isbn(db, isbn)
         if not book:
@@ -150,8 +152,12 @@ async def soft_delete_book_by_isbn_service(
 
 
 async def update_book_service(
-    request: Request, db: AsyncSession, update_data: dict, isbn: str, current_user: User
-):
+    request: Request,
+    db: AsyncSession,
+    update_data: Mapping[str, object],
+    isbn: str,
+    current_user: User,
+) -> User:
     try:
         book = await crud.get_book_by_isbn(db, isbn)
         if not book:
@@ -181,9 +187,9 @@ async def add_book_copies_service(
     db: AsyncSession,
     quantity: int,
     isbn: str,
-):
+) -> dict[str, str]:
     try:
-        book_copies = []
+        book_copies: list[BookCopy] = []
         last_serial = 0
         book = await crud.get_book_by_isbn(db, isbn)
         if not book:
@@ -193,7 +199,7 @@ async def add_book_copies_service(
         last_book_copy = await crud.get_last_book_copy(db, book)
         if last_book_copy:
             last_serial = last_book_copy.serial
-        for i in range(quantity):
+        for _ in range(quantity):
             bk_copy_serial = last_serial + 1
             barcode = generate_book_copy_barcode(book_lib_barcode, bk_copy_serial)
             book_copy = BookCopy(
@@ -221,8 +227,8 @@ async def add_book_copies_service(
 
 
 async def loan_book_service(
-    request: Request, db: AsyncSession, isbn: str, user_uid: str
-):
+    db: AsyncSession, isbn: str, user_uid: str
+) -> dict[str, object]:
     created_loan = None
     updated_bk_copy = None
     try:
@@ -316,11 +322,13 @@ async def loan_book_service(
 async def create_user_service(
     request: Request,
     db: AsyncSession,
-    user_data: dict,
-):
+    user_data: UserCreateData,
+) -> dict[str, str]:
     try:
-        data = user_data.copy()
-        data["password"] = hash_password(data["password"])
+        data: dict[str, object] = {
+            **user_data,
+            "password": hash_password(user_data["password"]),
+        }
         user = await crud.create_new_user(db, User(**data))
         request.state.actor = user
         logger.info("Created new user successfully")
@@ -342,8 +350,8 @@ async def create_user_service(
 async def login_user_service(
     request: Request,
     db: AsyncSession,
-    user_data: dict,
-):
+    user_data: UserCredentials,
+) -> dict[str, str]:
     try:
         ACCESS_TOKEN_EXPIRE_MINUTES = timedelta(
             minutes=settings.access_token_expire_minutes
@@ -363,10 +371,9 @@ async def login_user_service(
 
 
 async def get_all_non_staff_users_service(
-    request: Request,
     db: AsyncSession,
     role: str | None = None,
-):
+) -> Page[User]:
     try:
         users = await crud.get_all_non_staff_users(db, role)
         return users
@@ -380,12 +387,11 @@ async def get_all_non_staff_users_service(
 
 
 async def get_all_books_service(
-    request: Request,
     db: AsyncSession,
     title: str | None = None,
     author: str | None = None,
     isbn: str | None = None,
-):
+) -> Page[Book]:
     try:
         books = await crud.get_all_active_books(db, title, author, isbn)
         return books
@@ -399,26 +405,23 @@ async def get_all_books_service(
 
 
 async def get_user_schedules_service(
-    request: Request,
     db: AsyncSession,
     user_uid: str,
-):
+) -> list[dict[str, object]]:
     try:
         rows = await crud.get_user_schedules(db, user_uid)
         return [
             {
-                **{
-                    "user_uid": schedule.user_uid,
-                    "bk_copy_barcode": schedule.bk_copy_barcode,
-                    "schedule_id": schedule.schedule_id,
-                    "status": schedule.status,
-                    "created_at": schedule.created_at,
-                },
+                "user_uid": schedule.user_uid,
+                "bk_copy_barcode": schedule.bk_copy_barcode,
+                "schedule_id": schedule.schedule_id,
+                "status": schedule.status,
+                "created_at": schedule.created_at,
                 "book_isbn": book.isbn,
                 "book_title": book.title,
                 "book_author": book.author,
             }
-            for schedule, book in rows
+            for schedule, book in (row.t for row in rows)
         ]
     except HTTPException:
         await db.rollback()
@@ -430,9 +433,8 @@ async def get_user_schedules_service(
 
 
 async def get_all_active_loans_service(
-    request: Request,
     db: AsyncSession,
-):
+) -> Page[dict[str, object]]:
     try:
         page = await crud.get_all_active_loans(db)
         return page
@@ -446,10 +448,9 @@ async def get_all_active_loans_service(
 
 
 async def get_user_loans_service(
-    request: Request,
     db: AsyncSession,
     user_uid: str,
-):
+) -> Page[dict[str, object]]:
     try:
         page = await crud.get_user_loans(db, user_uid)
         return page
@@ -463,11 +464,10 @@ async def get_user_loans_service(
 
 
 async def return_book_loan_service(
-    request: Request,
     db: AsyncSession,
     bk_copy_barcode_: str,
     loan_id: str,
-):
+) -> dict[str, str]:
     try:
         fined: bool = False
         fine_fee: int = 0
@@ -491,7 +491,9 @@ async def return_book_loan_service(
                 status.HTTP_409_CONFLICT,
                 detail="This book copy is not currently on loan",
             )
-        await crud.update_bk_copy(db, book_returned, {"status": BkCopyStatus.IN_CHECK})
+        _ = await crud.update_bk_copy(
+            db, book_returned, {"status": BkCopyStatus.IN_CHECK}
+        )
 
         returned_at = datetime.now(UTC)
         loan_status = LoanStatus.RETURNED
@@ -512,7 +514,7 @@ async def return_book_loan_service(
                 )
 
         loan_data = {"status": loan_status, "returned_at": returned_at}
-        await crud.update_loan(db, loan, loan_data)
+        _ = await crud.update_loan(db, loan, loan_data)
     except HTTPException:
         await db.rollback()
         raise
@@ -534,8 +536,8 @@ async def return_book_loan_service(
 
 
 async def schedule_book_copy_service(
-    request: Request, db: AsyncSession, isbn: str, current_user: User
-):
+    db: AsyncSession, isbn: str, current_user: User
+) -> dict[str, object]:
     try:
         user_loans = await crud.get_user_active_loans(db, current_user.user_uid)
         if (len(user_loans) >= 3) or (current_user.fine_balance >= 10):
@@ -555,7 +557,7 @@ async def schedule_book_copy_service(
                 },
             )
 
-        await crud.update_bk_copy(
+        _ = await crud.update_bk_copy(
             db, book_copy, update_data={"status": BkCopyStatus.RESERVED}
         )
         schedule_data = {
@@ -594,7 +596,7 @@ async def schedule_book_copy_service(
         }
 
 
-async def create_audit_service(db: AsyncSession, details: dict):
+async def create_audit_service(db: AsyncSession, details: Mapping[str, object]):
     try:
         audit = Audit(**details)
         await crud.add_audit(db, audit)
@@ -612,13 +614,15 @@ async def create_audit_service(db: AsyncSession, details: dict):
 async def create_staff_user_service(
     request: Request,
     db: AsyncSession,
-    user_data: dict,
-):
+    user_data: UserCreateData,
+) -> dict[str, str]:
     try:
-        data = user_data.copy()
-        data["password"] = hash_password(data["password"])
-        data["user_uid"] = generate_staff_id()
-        data["is_staff"] = True
+        data: dict[str, object] = {
+            **user_data,
+            "password": hash_password(user_data["password"]),
+            "user_uid": generate_staff_id(),
+            "is_staff": True,
+        }
         user = await crud.create_new_user(db, User(**data))
         logger.info("Created new staff user successfully")
 
@@ -639,11 +643,10 @@ async def create_staff_user_service(
 
 
 async def get_bk_copies_service(
-    request: Request,
     db: AsyncSession,
     status: BkCopyStatus | None = None,
     isbn: str | None = None,
-):
+) -> Page[dict[str, object]]:
     try:
         page = await crud.get_bk_copies(db, status, isbn)
         return page
@@ -656,7 +659,9 @@ async def get_bk_copies_service(
         raise internal_error_exception
 
 
-async def update_bk_copies_status(request: Request, db: AsyncSession, data: list[dict]):
+async def update_bk_copies_status(
+    request: Request, db: AsyncSession, data: Sequence[BkCopyUpdateData]
+) -> dict[str, object]:
     try:
         barcodes = {item["copy_barcode"] for item in data}  # remove duplicates
         book_copies = await crud.get_bk_copies_by_barcode(db, barcodes)
@@ -684,7 +689,7 @@ async def update_bk_copies_status(request: Request, db: AsyncSession, data: list
         raise internal_error_exception  # update exceptions
     else:
         await db.commit()
-        msg = {
+        msg: dict[str, object] = {
             "message": f"Updated {len(book_copies)} book copies successfully",
             "not_found_barcodes": list(not_found),
             "num_not_found": len(not_found),
@@ -707,7 +712,7 @@ async def save_user_profile_service(
         raise profile_pic_invalid_exception
 
     header = uploaded_file.file.read(IMAGE_SNIFF_LEN)
-    uploaded_file.file.seek(0)
+    _ = uploaded_file.file.seek(0)
     if sniff_image_mime(header) != content_type:
         raise profile_pic_invalid_exception
 
@@ -716,7 +721,7 @@ async def save_user_profile_service(
     dst_path = base / filename
 
     try:
-        save_file(uploaded_file, dst_path, settings.profile_pic_max_bytes)
+        _ = save_file(uploaded_file, dst_path, settings.profile_pic_max_bytes)
         old_filename = user.profile_pic
         await crud.save_profile_pic(db, user, filename)
     except FileTooLargeError:

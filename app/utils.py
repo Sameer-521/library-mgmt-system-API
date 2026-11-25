@@ -2,14 +2,14 @@ import enum
 import secrets
 import string
 from datetime import UTC, datetime, timedelta
-from logging import Logger
+from logging import getLogger
 from pathlib import Path
 
 from fastapi import UploadFile
 
 from app.core.config import settings
 
-logger = Logger(__name__)
+logger = getLogger(__name__)
 
 PROFILE_PIC_DIR = "profile-pics"
 PROFILE_PIC_URL = "/users/me/profile-picture"
@@ -59,12 +59,8 @@ def estimate_late_fine(due_at: datetime, *, now: datetime | None = None) -> int:
     return settings.late_fee_per_day * (now.date() - due_at.date()).days
 
 
-def generate_book_copy_barcode(base_barcode, serial):
-    try:
-        str_serial = str(serial).zfill(3)
-        return f"COPY-{base_barcode}-{str_serial}"
-    except ValueError as e:
-        logger.warning(f"ValueError: {e}")
+def generate_book_copy_barcode(base_barcode: str, serial: int | str) -> str:
+    return f"COPY-{base_barcode}-{str(serial).zfill(3)}"
 
 
 def generate_barcode(serial: str | None = None):
@@ -130,14 +126,14 @@ def sniff_image_mime(header: bytes) -> str | None:
 
 
 def save_file(uploaded_file: UploadFile, dst_path: str | Path, max_bytes: int) -> int:
-    uploaded_file.file.seek(0)
+    _ = uploaded_file.file.seek(0)
     written = 0
     with open(dst_path, "wb") as buffer:
         while chunk := uploaded_file.file.read(UPLOAD_CHUNK_SIZE):
             written += len(chunk)
             if written > max_bytes:
                 raise FileTooLargeError(f"upload exceeds limit of {max_bytes} bytes")
-            buffer.write(chunk)
+            _ = buffer.write(chunk)
     return written
 
 

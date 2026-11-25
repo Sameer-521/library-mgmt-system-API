@@ -19,6 +19,7 @@ from app.core.auth import (
     get_current_admin_user,
 )
 from app.core.database import AsyncSession, get_session
+from app.core.payloads import UserCreateData
 from app.models import User
 from app.schemas.user import (
     ProfilePicResponse,
@@ -41,22 +42,25 @@ async def get_my_profile(
 # decide to keep it or not later
 @users_router.get("", response_model=LimitOffsetPage[UserResponse], tags=["staff"])
 async def get_all_non_staff_users(
-    request: Request,
     role: Annotated[Literal["staff"] | None, Query()] = None,
-    admin_user: User = Depends(get_current_admin_user),
+    _admin_user: User = Depends(get_current_admin_user),
     db: AsyncSession = Depends(get_session),
 ):
-    return await services.get_all_non_staff_users_service(request, db, role)
+    return await services.get_all_non_staff_users_service(db, role)
 
 
 @users_router.post("/create-staff-user", tags=["admin"])
 async def create_new_staff_user(
     request: Request,
     form_data: Annotated[UserCreate, Form()],
-    admin_user: User = Depends(get_current_admin_user),
+    _admin_user: User = Depends(get_current_admin_user),
     db: AsyncSession = Depends(get_session),
 ):
-    data = form_data.model_dump()
+    data = UserCreateData(
+        full_name=form_data.full_name,
+        email=form_data.email,
+        password=form_data.password,
+    )
     return await services.create_staff_user_service(request, db, data)
 
 
@@ -66,10 +70,14 @@ async def create_new_user(
     form_data: Annotated[UserCreate, Form()],
     db: AsyncSession = Depends(get_session),
 ):
-    data = form_data.model_dump()
+    data = UserCreateData(
+        full_name=form_data.full_name,
+        email=form_data.email,
+        password=form_data.password,
+    )
     request.state.actor = {"email": data["email"]}  # safety net
 
-    return await services.create_user_service(request, db, form_data.model_dump())
+    return await services.create_user_service(request, db, data)
 
 
 @users_router.post(

@@ -13,7 +13,7 @@ from app.seed import seed_books
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(_app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     async with AsyncSessionLocal() as session:
@@ -55,7 +55,7 @@ app.include_router(auth.auth_router)
 app.include_router(books.books_router)
 app.include_router(users.users_router)
 
-add_pagination(app)
+_ = add_pagination(app)
 
 _original_openapi = app.openapi
 
