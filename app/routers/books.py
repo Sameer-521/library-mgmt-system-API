@@ -61,7 +61,7 @@ async def create_book(
     db: AsyncSession = Depends(get_session),
 ):
     book_data = book_create.model_dump()
-    await services.create_new_book_service(db, book_data)
+    await services.create_new_book_service(db, book_data, _staff_user)
     return {"message": "Created new book successully"}
 
 
@@ -93,6 +93,7 @@ async def add_book_copies(
         db=db,
         quantity=add_copies_form.quantity,
         isbn=add_copies_form.isbn,
+        staff_user=_staff_user,
     )
 
 
@@ -103,7 +104,7 @@ async def delete_book(
     _admin_user: User = Depends(get_current_admin_user),
     db: AsyncSession = Depends(get_session),
 ):
-    _ = await services.soft_delete_book_by_isbn_service(request, db, isbn)
+    _ = await services.soft_delete_book_by_isbn_service(request, db, isbn, _admin_user)
 
 
 @books_router.post("/loan-return", tags=["staff"])
@@ -113,7 +114,7 @@ async def return_book_loan(
     db: AsyncSession = Depends(get_session),
 ):
     return await services.return_book_loan_service(
-        db, return_loan_form.bk_copy_barcode, return_loan_form.loan_id
+        db, return_loan_form.bk_copy_barcode, return_loan_form.loan_id, _staff_user
     )
 
 
@@ -128,7 +129,9 @@ async def loan_book(
     _staff_user: User = Depends(get_current_staff_user),
     db: AsyncSession = Depends(get_session),
 ):
-    return await services.loan_book_service(db, form_data.isbn, form_data.user_uid)
+    return await services.loan_book_service(
+        db, form_data.isbn, form_data.user_uid, _staff_user
+    )
 
 
 @books_router.post(
@@ -169,7 +172,7 @@ async def update_bk_copies(
         BkCopyUpdateData(copy_barcode=copy.copy_barcode, status=copy.status)
         for copy in data.book_copies
     ]
-    return await services.update_bk_copies_status(request, db, book_copies)
+    return await services.update_bk_copies_status(request, db, book_copies, _staff_user)
 
 
 @books_router.get(

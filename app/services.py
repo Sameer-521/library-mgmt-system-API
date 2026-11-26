@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.payloads import BkCopyUpdateData, UserCreateData, UserCredentials
 from app.models import (
     Audit,
+    AuditOutcome,
     BkCopySchedule,
     BkCopyStatus,
     Book,
@@ -21,6 +22,7 @@ from app.models import (
     Loan,
     LoanStatus,
     ScheduleStatus,
+    TargetType,
     User,
 )
 from app.utils import (
@@ -83,24 +85,50 @@ book_copy_integrity_exception = HTTPException(
 )
 
 
+async def create_audit_helper(db: AsyncSession, audit: Audit) -> None:
+    try:
+        await crud.add_audit_entry(db, audit)
+    except SQLAlchemyError as e:
+        logger.error(f"DataBase error adding audit entry: {e}")
+        await db.rollback()
+        # raise internal_error_exception
+    else:
+        await db.commit()
+
+
 async def create_new_book_service(
     db: AsyncSession,
     book_data: Mapping[str, object],
+    staff_user: User,
 ) -> None:
+    book = Book(**book_data)
+    audit = Audit(
+        actor_id=staff_user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.BOOK,
+        target_id=book.isbn,
+    )
+
     try:
-        book = Book(**book_data)
         await crud.create_new_book(db, book)
         logger.info(f"New book created: {book_data['title']}")
     except IntegrityError as e:
         logger.warning(f"Integrity error creating book: {e}")
+        await db.rollback()
+        audit.outcome = AuditOutcome.REJECTED
+        await create_audit_helper(db, audit)
         raise book_integrity_exception
     except HTTPException:
         raise
     except SQLAlchemyError as e:
         logger.error(f"DataBase error creating new book: {e}")
         await db.rollback()
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception
     else:
+        audit.outcome = AuditOutcome.SUCCESS
+        await create_audit_helper(db, audit)
         await db.commit()
 
 
@@ -122,8 +150,14 @@ async def get_book_by_isbn_service(db: AsyncSession, isbn: str) -> Book:
 
 
 async def soft_delete_book_by_isbn_service(
-    request: Request, db: AsyncSession, isbn: str
+    request: Request, db: AsyncSession, isbn: str, admin_user: User
 ) -> Book:
+    audit = Audit(
+        actor_id=admin_user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.BOOK,
+        target_id=isbn,
+    )
     try:
         book = await crud.get_book_by_isbn(db, isbn)
         if not book:
@@ -144,8 +178,12 @@ async def soft_delete_book_by_isbn_service(
     except SQLAlchemyError as e:
         logger.error(f"DataBase error deactivating book: {e}")
         await db.rollback()
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception
     else:
+        audit.outcome = AuditOutcome.SUCCESS
+        await create_audit_helper(db, audit)
         await db.commit()
         request.state.msg = {"message": f"Book-{book.library_barcode} deactivated"}
         return book
@@ -158,6 +196,13 @@ async def update_book_service(
     isbn: str,
     current_user: User,
 ) -> User:
+    audit = Audit(
+        actor_id=current_user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.BOOK,
+        target_id=isbn,
+        details={"fields_updated": list(update_data.keys())},
+    )
     try:
         book = await crud.get_book_by_isbn(db, isbn)
         if not book:
@@ -167,14 +212,20 @@ async def update_book_service(
     except IntegrityError as e:
         await db.rollback()
         logger.warning(f"Integrity error updating book: {e}")
+        audit.outcome = AuditOutcome.REJECTED
+        await create_audit_helper(db, audit)
         raise book_integrity_exception
     except HTTPException:
         raise
     except SQLAlchemyError as e:
         logger.error(f"DataBase error updating book: {e}")
         await db.rollback()
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception
     else:
+        audit.outcome = AuditOutcome.SUCCESS
+        await create_audit_helper(db, audit)
         await db.commit()
         request.state.msg = {
             "message": f"Book-{book.library_barcode} updated, fields updated: {list(update_data.keys())}"
@@ -187,7 +238,15 @@ async def add_book_copies_service(
     db: AsyncSession,
     quantity: int,
     isbn: str,
+    staff_user: User,
 ) -> dict[str, str]:
+    audit = Audit(
+        actor_id=staff_user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.BOOK,
+        target_id=isbn,
+        details={"quantity": quantity},
+    )
     try:
         book_copies: list[BookCopy] = []
         last_serial = 0
@@ -212,14 +271,20 @@ async def add_book_copies_service(
     except IntegrityError as e:
         await db.rollback()
         logger.warning(f"Integrity error creating book copies: {e}")
+        audit.outcome = AuditOutcome.REJECTED
+        await create_audit_helper(db, audit)
         raise book_integrity_exception
     except HTTPException:
         raise
     except SQLAlchemyError as e:
         logger.error(f"DataBase error adding book copies: {e}")
         await db.rollback()
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception
     else:
+        audit.outcome = AuditOutcome.SUCCESS
+        await create_audit_helper(db, audit)
         await db.commit()
         msg = {"message": f"{quantity} copies of ISBN-{isbn} were created successfully"}
         request.state.msg = msg
@@ -227,18 +292,23 @@ async def add_book_copies_service(
 
 
 async def loan_book_service(
-    db: AsyncSession, isbn: str, user_uid: str
+    db: AsyncSession, isbn: str, user_uid: str, staff_user: User
 ) -> dict[str, object]:
     created_loan = None
     updated_bk_copy = None
+    bk_schedule_is_available = False
+    audit = Audit(
+        actor_id=staff_user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.BOOK,
+        target_id=isbn,
+    )
     try:
         user = await crud.get_user_by_uid(db, user_uid)
         if not user:
             raise user_not_found_exception
-        bk_schedule_is_available = (
-            False  # determines which return is used depending on if bk_schedule is None
-        )
         user_loans = await crud.get_user_active_loans(db, user.user_uid)
+        # TODO: change hardcoded values
         if (len(user_loans) >= 3) or (user.fine_balance >= 10):  # been a bit easy here
             raise loan_eligibility_exception
 
@@ -295,6 +365,8 @@ async def loan_book_service(
     except IntegrityError as e:
         logger.warning(f"Integrity error fetching book_copy: {e}")
         await db.rollback()
+        audit.outcome = AuditOutcome.REJECTED
+        await create_audit_helper(db, audit)
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="Loan with this id already exists"
         )
@@ -303,8 +375,25 @@ async def loan_book_service(
     except SQLAlchemyError as e:
         logger.error(f"DataBase error fetching book_copy: {e}")
         await db.rollback()
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception
     else:
+        assert created_loan is not None
+        assert updated_bk_copy is not None
+        audit = Audit(
+            actor_id=staff_user.user_uid,
+            outcome=AuditOutcome.SUCCESS,
+            target_type=TargetType.LOAN,
+            target_id=created_loan.loan_id,
+            details={
+                "user_uid": user_uid,
+                "bk_copy_barcode": updated_bk_copy.copy_barcode,
+                "book_isbn": isbn,
+                "was_scheduled": bk_schedule_is_available,
+            },
+        )
+        await create_audit_helper(db, audit)
         await db.commit()
         if bk_schedule_is_available:
             return {
@@ -335,14 +424,38 @@ async def create_user_service(
 
     except IntegrityError as e:
         logger.warning(f"Integrity error creating new user: {e}")
+        await db.rollback()
+        audit = Audit(
+            actor_id="unauthenticated",
+            outcome=AuditOutcome.REJECTED,
+            target_type=TargetType.USER,
+            target_id=user_data["email"],
+            details={"attempted_email": user_data["email"]},
+        )
+        await create_audit_helper(db, audit)
         raise user_integrity_exception
     except HTTPException:
         raise
     except SQLAlchemyError as e:
         logger.error(f"DataBase error creating user: {e}")
         await db.rollback()
+        audit = Audit(
+            actor_id="unauthenticated",
+            outcome=AuditOutcome.FAILED,
+            target_type=TargetType.USER,
+            target_id=user_data["email"],
+            details={"attempted_email": user_data["email"]},
+        )
+        await create_audit_helper(db, audit)
         raise internal_error_exception  # update exceptions
     else:
+        audit = Audit(
+            actor_id=user.user_uid,
+            outcome=AuditOutcome.SUCCESS,
+            target_type=TargetType.USER,
+            target_id=user.user_uid,
+        )
+        await create_audit_helper(db, audit)
         await db.commit()
         return {"message": "User created successfully", "user_uid": user.user_uid}
 
@@ -360,12 +473,35 @@ async def login_user_service(
         token = create_access_token(user, ACCESS_TOKEN_EXPIRE_MINUTES)
     except HTTPException:
         await db.rollback()
+        audit = Audit(
+            actor_id="unauthenticated",
+            outcome=AuditOutcome.REJECTED,
+            target_type=TargetType.USER,
+            target_id=user_data["email"],
+            details={"attempted_email": user_data["email"]},
+        )
+        await create_audit_helper(db, audit)
         raise
     except SQLAlchemyError as e:
         await db.rollback()
         logger.error(f"DataBase error reading user: {e}")
+        audit = Audit(
+            actor_id="unauthenticated",
+            outcome=AuditOutcome.FAILED,
+            target_type=TargetType.USER,
+            target_id=user_data["email"],
+            details={"attempted_email": user_data["email"]},
+        )
+        await create_audit_helper(db, audit)
         raise internal_error_exception
     else:
+        audit = Audit(
+            actor_id=user.user_uid,
+            outcome=AuditOutcome.SUCCESS,
+            target_type=TargetType.USER,
+            target_id=user.user_uid,
+        )
+        await create_audit_helper(db, audit)
         await db.commit()
         return {"access_token": token, "token_type": "bearer"}
 
@@ -467,7 +603,14 @@ async def return_book_loan_service(
     db: AsyncSession,
     bk_copy_barcode_: str,
     loan_id: str,
+    staff_user: User,
 ) -> dict[str, str]:
+    audit = Audit(
+        actor_id=staff_user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.LOAN,
+        target_id=loan_id,
+    )
     try:
         fined: bool = False
         fine_fee: int = 0
@@ -521,8 +664,24 @@ async def return_book_loan_service(
     except SQLAlchemyError as e:
         await db.rollback()
         logger.error(f"DataBase error clearing loan: {e}")
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception
     else:
+        details: dict[str, object] = {
+            "loan_status": loan_status.value,
+            "bk_copy_barcode": bk_copy_barcode_,
+        }
+        if fined:
+            details.update({"days_delayed": days_deltas, "fine": fine_fee})
+        audit = Audit(
+            actor_id=staff_user.user_uid,
+            outcome=AuditOutcome.SUCCESS,
+            target_type=TargetType.LOAN,
+            target_id=loan_id,
+            details=details,
+        )
+        await create_audit_helper(db, audit)
         await db.commit()
         return (
             {
@@ -538,6 +697,12 @@ async def return_book_loan_service(
 async def schedule_book_copy_service(
     db: AsyncSession, isbn: str, current_user: User
 ) -> dict[str, object]:
+    audit = Audit(
+        actor_id=current_user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.BOOK,
+        target_id=isbn,
+    )
     try:
         user_loans = await crud.get_user_active_loans(db, current_user.user_uid)
         if (len(user_loans) >= 3) or (current_user.fine_balance >= 10):
@@ -568,6 +733,8 @@ async def schedule_book_copy_service(
     except IntegrityError as e:
         await db.rollback()
         logger.warning(f"Integrity error creating schedule: {e}")
+        audit.outcome = AuditOutcome.REJECTED
+        await create_audit_helper(db, audit)
         raise HTTPException(
             status.HTTP_409_CONFLICT, detail="Integrity error creating schedule"
         )
@@ -577,8 +744,21 @@ async def schedule_book_copy_service(
     except SQLAlchemyError as e:
         await db.rollback()
         logger.error(f"DataBase error creating book copy schedule: {e}")
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception
     else:
+        audit = Audit(
+            actor_id=current_user.user_uid,
+            outcome=AuditOutcome.SUCCESS,
+            target_type=TargetType.SCHEDULE,
+            target_id=schedule.schedule_id,
+            details={
+                "book_isbn": book.isbn,
+                "bk_copy_barcode": book_copy.copy_barcode,
+            },
+        )
+        await create_audit_helper(db, audit)
         await db.commit()
         return {
             "message": "Schedule has been successfuly created",
@@ -615,12 +795,20 @@ async def create_staff_user_service(
     request: Request,
     db: AsyncSession,
     user_data: UserCreateData,
+    admin_user: User,
 ) -> dict[str, str]:
+    staff_id = generate_staff_id()
+    audit = Audit(
+        actor_id=admin_user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.USER,
+        target_id=staff_id,
+    )
     try:
         data: dict[str, object] = {
             **user_data,
             "password": hash_password(user_data["password"]),
-            "user_uid": generate_staff_id(),
+            "user_uid": staff_id,
             "is_staff": True,
         }
         user = await crud.create_new_user(db, User(**data))
@@ -628,14 +816,21 @@ async def create_staff_user_service(
 
     except IntegrityError as e:
         logger.warning(f"Integrity error creating new staff user: {e}")
+        await db.rollback()
+        audit.outcome = AuditOutcome.REJECTED
+        await create_audit_helper(db, audit)
         raise user_integrity_exception
     except HTTPException:
         raise
     except SQLAlchemyError as e:
         logger.error(f"DataBase error creating staff user: {e}")
         await db.rollback()
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception  # update exceptions
     else:
+        audit.outcome = AuditOutcome.SUCCESS
+        await create_audit_helper(db, audit)
         await db.commit()
         msg = {"message": "Staff user created successfully", "user_uid": user.user_uid}
         request.state.msg = msg
@@ -660,10 +855,23 @@ async def get_bk_copies_service(
 
 
 async def update_bk_copies_status(
-    request: Request, db: AsyncSession, data: Sequence[BkCopyUpdateData]
+    request: Request,
+    db: AsyncSession,
+    data: Sequence[BkCopyUpdateData],
+    staff_user: User,
 ) -> dict[str, object]:
+    barcodes = {item["copy_barcode"] for item in data}  # remove duplicates
+    audit = Audit(
+        actor_id=staff_user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.BOOK_COPY,
+        target_id=",".join(sorted(barcodes)),
+        details={
+            "barcodes": sorted(barcodes),
+            "statuses": {item["copy_barcode"]: item["status"] for item in data},
+        },
+    )
     try:
-        barcodes = {item["copy_barcode"] for item in data}  # remove duplicates
         book_copies = await crud.get_bk_copies_by_barcode(db, barcodes)
         if not book_copies:
             raise HTTPException(
@@ -686,8 +894,12 @@ async def update_bk_copies_status(
     except SQLAlchemyError as e:
         logger.error(f"DataBase error updating book_copies: {e}")
         await db.rollback()
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception  # update exceptions
     else:
+        audit.outcome = AuditOutcome.SUCCESS
+        await create_audit_helper(db, audit)
         await db.commit()
         msg: dict[str, object] = {
             "message": f"Updated {len(book_copies)} book copies successfully",
@@ -707,6 +919,12 @@ def get_profile_pic_dir() -> Path:
 async def save_user_profile_service(
     user: User, uploaded_file: UploadFile, db: AsyncSession
 ):
+    audit = Audit(
+        actor_id=user.user_uid,
+        outcome=AuditOutcome.SUCCESS,
+        target_type=TargetType.USER,
+        target_id=user.user_uid,
+    )
     content_type = (uploaded_file.content_type or "").lower()
     if content_type not in IMAGE_EXT_BY_MIME:
         raise profile_pic_invalid_exception
@@ -734,8 +952,12 @@ async def save_user_profile_service(
         logger.error(f"DataBase error saving profile-pic path: {e}")
         remove_file(dst_path)
         await db.rollback()
+        audit.outcome = AuditOutcome.FAILED
+        await create_audit_helper(db, audit)
         raise internal_error_exception  # update exceptions
     else:
+        audit.outcome = AuditOutcome.SUCCESS
+        await create_audit_helper(db, audit)
         await db.commit()
         if old_filename and old_filename != filename:
             remove_file(base / old_filename, base_dir=base)

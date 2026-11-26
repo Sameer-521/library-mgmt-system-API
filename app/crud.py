@@ -404,3 +404,8 @@ async def update_bk_copies_status(
 async def save_profile_pic(db: AsyncSession, user: User, filename: str):
     user.profile_pic = filename
     await db.flush()
+
+
+async def add_audit_entry(db: AsyncSession, audit: Audit):
+    db.add(audit)
+    await db.flush()

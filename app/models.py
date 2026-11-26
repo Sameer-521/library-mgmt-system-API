@@ -196,14 +196,29 @@ class BkCopySchedule(Base):
     )
 
 
+class AuditOutcome(enum.Enum):
+    SUCCESS = "success"
+    FAILED = "failed"
+    REJECTED = "rejected"
+
+
+class TargetType(enum.Enum):
+    USER = "user"
+    BOOK = "book"
+    BOOK_COPY = "book_copy"
+    LOAN = "loan"
+    SCHEDULE = "schedule"
+
+
 class Audit(Base):
     __tablename__: str = "audit"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     actor_id: Mapped[str] = mapped_column(String(50), nullable=False)
-    success: Mapped[bool] = mapped_column(Boolean, default=False)
-    event: Mapped[enum.Enum] = mapped_column(Enum(Event), nullable=False)
-    details: Mapped[JSON] = mapped_column(JSON, nullable=False)
+    outcome: Mapped[enum.Enum] = mapped_column(Enum(AuditOutcome), nullable=False)
+    target_type: Mapped[enum.Enum] = mapped_column(Enum(TargetType), nullable=False)
+    target_id: Mapped[str] = mapped_column(String(50), nullable=False)
+    details: Mapped[JSON] = mapped_column(JSON, nullable=True)
     audited_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -61,7 +61,7 @@ async def create_new_staff_user(
         email=form_data.email,
         password=form_data.password,
     )
-    return await services.create_staff_user_service(request, db, data)
+    return await services.create_staff_user_service(request, db, data, _admin_user)
 
 
 @users_router.post("/sign-up", status_code=status.HTTP_201_CREATED, tags=["public"])
